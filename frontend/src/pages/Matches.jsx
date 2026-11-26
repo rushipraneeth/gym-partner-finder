@@ -38,6 +38,7 @@ const Matches = () => {
   const [matches, setMatches] = useState([]);
   const [allCandidates, setAllCandidates] = useState([]);
   const [gymMissing, setGymMissing] = useState(false);
+  const [alreadyConnected, setAlreadyConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasSchedule, setHasSchedule] = useState(false);
 
@@ -81,6 +82,7 @@ const Matches = () => {
           matchesRes.data.allGymCandidates || matchesRes.data.eligibleCandidates || []
         );
         setGymMissing(Boolean(matchesRes.data.gymMissing));
+        setAlreadyConnected(Boolean(matchesRes.data.alreadyConnected));
       }
 
       if (workoutsRes?.data?.success && Array.isArray(workoutsRes.data.workouts)) {
@@ -264,22 +266,24 @@ const Matches = () => {
         </div>
       </div>
 
-      {/* Active Partner Notice */}
-      {connections.length > 0 && (
-        <div className="card mb-5" style={{ padding: '0.875rem 1.25rem' }}>
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
-              You already have an active workout partner. Remove your current partner in Connections if you want to pair with someone new.
-            </span>
-            <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
-              Manage Current Partner
-            </Button>
-          </div>
-        </div>
-      )}
-
       {/* Match Cards Grid or Empty State */}
-      {needsGym ? (
+      {alreadyConnected || connections.length > 0 ? (
+        <EmptyState
+          icon={Users}
+          title="You already have an active workout partner"
+          description="You can only pair with one gym partner at a time. Remove your current partner in Connections if you want to find other workout partners."
+          action={
+            <div className="flex gap-3">
+              <Button variant="primary" onClick={() => navigate('/connections')}>
+                Manage Current Partner
+              </Button>
+              <Button variant="outline" onClick={() => navigate('/chat')}>
+                Open Chat
+              </Button>
+            </div>
+          }
+        />
+      ) : needsGym ? (
         <EmptyState
           icon={Users}
           title="Select your Gym first"

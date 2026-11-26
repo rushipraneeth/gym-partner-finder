@@ -174,6 +174,15 @@ export const getTodayMatches = async (req, res, next) => {
       connectedUserIds.push(conn.user2.toString());
     });
 
+    if (connectedUserIds.includes(userId.toString())) {
+      return res.status(200).json({
+        success: true,
+        alreadyConnected: true,
+        totalMatches: 0,
+        todayMatches: [],
+      });
+    }
+
     const gymRegex = buildGymRegex(currentUserToday.gymId);
     if (!gymRegex) {
       return res.status(400).json({

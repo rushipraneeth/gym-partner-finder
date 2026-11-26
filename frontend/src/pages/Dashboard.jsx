@@ -289,7 +289,24 @@ const Dashboard = () => {
               </Link>
             </div>
             <div className="card-body">
-              {matches.length === 0 ? (
+              {connections.length > 0 ? (
+                <EmptyState
+                  compact
+                  icon={UserCheck}
+                  title="You have an active workout partner"
+                  description="You can only pair with one partner at a time. Remove your current partner in Connections to browse new suggestions."
+                  action={
+                    <div className="flex gap-2">
+                      <Button variant="primary" size="sm" onClick={() => navigate('/chat')}>
+                        Open Chat
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
+                        Manage Partner
+                      </Button>
+                    </div>
+                  }
+                />
+              ) : matches.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Users}
