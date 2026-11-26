@@ -114,14 +114,7 @@ export const getEligibleCandidates = async (req, res, next) => {
       connectedUserIds.add(conn.user2.toString());
     });
 
-    if (connectedUserIds.has(req.userId.toString())) {
-      return res.status(200).json({
-        success: true,
-        alreadyConnected: true,
-        eligibleCandidates: [],
-        allGymCandidates: [],
-      });
-    }
+    const alreadyConnected = connectedUserIds.has(req.userId.toString());
 
     const sameGymUsers = await User.find({
       gymId: { $regex: gymRegex },
@@ -191,6 +184,7 @@ export const getEligibleCandidates = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
+      alreadyConnected,
       eligibleCandidates: matchedCandidates,
       allGymCandidates,
     });

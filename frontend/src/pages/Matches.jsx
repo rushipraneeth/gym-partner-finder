@@ -266,24 +266,31 @@ const Matches = () => {
         </div>
       </div>
 
-      {/* Match Cards Grid or Empty State */}
-      {alreadyConnected || connections.length > 0 ? (
-        <EmptyState
-          icon={Users}
-          title="You already have an active workout partner"
-          description="You can only pair with one gym partner at a time. Remove your current partner in Connections if you want to find other workout partners."
-          action={
-            <div className="flex gap-3">
-              <Button variant="primary" onClick={() => navigate('/connections')}>
-                Manage Current Partner
-              </Button>
-              <Button variant="outline" onClick={() => navigate('/chat')}>
-                Open Chat
+      {/* One-partner-at-a-time Info Banner */}
+      {(alreadyConnected || connections.length > 0) && (
+        <div
+          className="card mb-5"
+          style={{
+            padding: '0.875rem 1.25rem',
+            borderColor: 'var(--primary-border)',
+            backgroundColor: 'var(--primary-subtle)',
+          }}
+        >
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <span style={{ fontSize: '0.875rem', color: 'var(--text-primary)', fontWeight: 500 }}>
+              You can have only one partner at a time. Remove your current partner in Connections if you want to connect with someone from these suggestions.
+            </span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
+                Manage Partner
               </Button>
             </div>
-          }
-        />
-      ) : needsGym ? (
+          </div>
+        </div>
+      )}
+
+      {/* Match Cards Grid or Empty State */}
+      {needsGym ? (
         <EmptyState
           icon={Users}
           title="Select your Gym first"
@@ -384,7 +391,7 @@ const Matches = () => {
                 key={matchData.candidate._id}
                 matchData={matchData}
                 relationshipStatus={getRelationshipStatus(matchData.candidate._id)}
-                currentUserHasPartner={connections.length > 0}
+                currentUserHasPartner={alreadyConnected || connections.length > 0}
                 onOpenDetails={() => setSelectedMatch(matchData)}
                 onSendRequest={sendRequest}
                 onReviewRequest={() => navigate('/requests')}
@@ -479,6 +486,7 @@ const Matches = () => {
               </Button>
               {getRelationshipStatus(selectedMatch.candidate._id) === 'none' &&
                 !selectedMatch.hasOtherConnection &&
+                !alreadyConnected &&
                 connections.length === 0 && (
                 <Button
                   variant="primary"

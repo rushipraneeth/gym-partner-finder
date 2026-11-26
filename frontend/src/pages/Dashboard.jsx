@@ -289,24 +289,26 @@ const Dashboard = () => {
               </Link>
             </div>
             <div className="card-body">
-              {connections.length > 0 ? (
-                <EmptyState
-                  compact
-                  icon={UserCheck}
-                  title="You have an active workout partner"
-                  description="You can only pair with one partner at a time. Remove your current partner in Connections to browse new suggestions."
-                  action={
-                    <div className="flex gap-2">
-                      <Button variant="primary" size="sm" onClick={() => navigate('/chat')}>
-                        Open Chat
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
-                        Manage Partner
-                      </Button>
-                    </div>
-                  }
-                />
-              ) : matches.length === 0 ? (
+              {connections.length > 0 && (
+                <div
+                  className="mb-3"
+                  style={{
+                    padding: '0.625rem 0.875rem',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--primary-subtle)',
+                    border: '1px solid var(--primary-border)',
+                    fontSize: '0.8125rem',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  You can have only one partner at a time. Remove your current partner in{' '}
+                  <Link to="/connections" style={{ fontWeight: 600, textDecoration: 'underline' }}>
+                    Connections
+                  </Link>{' '}
+                  to send new requests.
+                </div>
+              )}
+              {matches.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Users}
@@ -348,11 +350,17 @@ const Dashboard = () => {
 
                         <div className="match-actions-col">
                           <Button
-                            variant="primary"
+                            variant={connections.length > 0 ? 'outline' : 'primary'}
                             size="sm"
+                            disabled={connections.length > 0}
+                            title={
+                              connections.length > 0
+                                ? 'You can have only one partner at a time'
+                                : undefined
+                            }
                             onClick={() => sendQuickRequest(candidate._id)}
                           >
-                            Connect
+                            {connections.length > 0 ? 'Partner Active' : 'Connect'}
                           </Button>
                           <Button
                             variant="ghost"
