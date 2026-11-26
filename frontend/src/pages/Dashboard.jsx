@@ -44,12 +44,12 @@ const Dashboard = () => {
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
-        const [matchesRes, reqsRes, connsRes, todayRes, profileRes] = await Promise.all([
+        const [matchesRes, reqsRes, connsRes, todayRes, workoutsRes] = await Promise.all([
           api.get('/api/matches').catch(() => null),
           api.get('/api/partner-requests/received').catch(() => null),
           api.get('/api/partner-requests/connections').catch(() => null),
           api.get('/api/today/matches').catch(() => null),
-          api.get('/api/users/matching-profile').catch(() => null),
+          api.get('/api/workouts').catch(() => null),
         ]);
 
         if (matchesRes?.data?.success) {
@@ -69,8 +69,8 @@ const Dashboard = () => {
           setIsLookingToday(true);
         }
 
-        if (profileRes?.data?.success) {
-          setWorkouts(profileRes.data.matchingProfile?.workoutSchedule || []);
+        if (workoutsRes?.data?.success) {
+          setWorkouts(workoutsRes.data.workouts || []);
         }
       } catch (err) {
         console.error('Error loading dashboard data', err);

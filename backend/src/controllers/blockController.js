@@ -1,4 +1,6 @@
 import Block from "../models/Block.js";
+import Connection from "../models/Connection.js";
+import PartnerRequest from "../models/PartnerRequest.js";
 
 export const blockUser = async (req, res, next) => {
   try {
@@ -31,6 +33,22 @@ export const blockUser = async (req, res, next) => {
       blockerId,
       blockedId,
     });
+
+    // Disconnect and remove pending/existing partner requests between the users
+    await Promise.all([
+      Connection.deleteMany({
+        $or: [
+          { user1: blockerId, user2: blockedId },
+          { user1: blockedId, user2: blockerId },
+        ],
+      }),
+      PartnerRequest.deleteMany({
+        $or: [
+          { senderId: blockerId, receiverId: blockedId },
+          { senderId: blockedId, receiverId: blockerId },
+        ],
+      }),
+    ]);
 
     res.status(201).json({
       success: true,

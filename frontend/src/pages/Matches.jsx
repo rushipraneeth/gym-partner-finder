@@ -36,6 +36,8 @@ const Matches = () => {
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [matches, setMatches] = useState([]);
+  const [allCandidates, setAllCandidates] = useState([]);
+  const [gymMissing, setGymMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasSchedule, setHasSchedule] = useState(false);
 
@@ -65,9 +67,9 @@ const Matches = () => {
   const loadAllMatchData = async () => {
     setLoading(true);
     try {
-      const [matchesRes, profileRes, connRes, sentRes, recRes] = await Promise.all([
+      const [matchesRes, workoutsRes, connRes, sentRes, recRes] = await Promise.all([
         api.get('/api/matches').catch(() => null),
-        api.get('/api/users/matching-profile').catch(() => null),
+        api.get('/api/workouts').catch(() => null),
         api.get('/api/partner-requests/connections').catch(() => null),
         api.get('/api/partner-requests/sent').catch(() => null),
         api.get('/api/partner-requests/received').catch(() => null),
@@ -75,10 +77,14 @@ const Matches = () => {
 
       if (matchesRes?.data?.success) {
         setMatches(matchesRes.data.eligibleCandidates || []);
+        setAllCandidates(
+          matchesRes.data.allGymCandidates || matchesRes.data.eligibleCandidates || []
+        );
+        setGymMissing(Boolean(matchesRes.data.gymMissing));
       }
 
-      if (profileRes?.data?.success && profileRes.data.matchingProfile?.workoutSchedule?.length > 0) {
-        setHasSchedule(true);
+      if (workoutsRes?.data?.success && Array.isArray(workoutsRes.data.workouts)) {
+        setHasSchedule(workoutsRes.data.workouts.length > 0);
       }
 
       if (connRes?.data?.success) setConnections(connRes.data.connections || []);
@@ -124,9 +130,11 @@ const Matches = () => {
     return 'none';
   };
 
+  const activeDataset = activeTab === 'all' ? allCandidates : matches;
+
   // Filter and Sort matches
   const filteredMatches = useMemo(() => {
-    return matches
+    return activeDataset
       .filter((m) => {
         const username = (m.candidate?.username || '').toLowerCase();
         const matchesQuery = username.includes(searchQuery.toLowerCase().trim());
@@ -138,23 +146,37 @@ const Matches = () => {
         if (sortBy === 'name') {
           return (a.candidate?.username || '').localeCompare(b.candidate?.username || '');
         }
-        // default by score
+        // default by score, then alphabetically
         const scoreA = parseFloat(a.matchPercentage) || 0;
         const scoreB = parseFloat(b.matchPercentage) || 0;
-        return scoreB - scoreA;
+        if (scoreB !== scoreA) {
+          return scoreB - scoreA;
+        }
+        return (a.candidate?.username || '').localeCompare(b.candidate?.username || '');
       });
-  }, [matches, searchQuery, goalFilter, expFilter, sortBy]);
+  }, [activeDataset, searchQuery, goalFilter, expFilter, sortBy]);
 
   if (loading) {
     return <Loader text="Calculating partner compatibility..." />;
   }
 
+  const hasFilters = searchQuery || goalFilter !== 'ALL' || expFilter !== 'ALL';
+  const needsGym = gymMissing || !user?.gymId?.trim();
+
   return (
     <div className="matches-view animate-fade-in">
       <PageHeader
-        title="Find Workout Partners"
-        description={`Gym members at ${user?.gymId || 'your gym'} with overlapping weekly training schedules (>60% compatibility threshold).`}
-        badge={<span className="badge badge-primary">{matches.length} Eligible</span>}
+        title={activeTab === 'all' ? 'Discover Gym Partners' : 'Find Workout Partners'}
+        description={
+          activeTab === 'all'
+            ? `All members registered at ${user?.gymId || 'your gym'} with their compatibility percentage — choose who you want to collaborate with.`
+            : `Gym members at ${user?.gymId || 'your gym'} with overlapping weekly training schedules (≥60% compatibility threshold).`
+        }
+        badge={
+          <span className="badge badge-primary">
+            {activeTab === 'all' ? `${allCandidates.length} Gym Members` : `${matches.length} Eligible`}
+          </span>
+        }
       />
 
       {/* Tabs Switcher */}
@@ -178,7 +200,7 @@ const Matches = () => {
             }}
           >
             <Users size={15} />
-            Discover All Candidates
+            Discover All Candidates ({allCandidates.length})
           </button>
         </div>
       </div>
@@ -242,19 +264,50 @@ const Matches = () => {
         </div>
       </div>
 
+      {/* Active Partner Notice */}
+      {connections.length > 0 && (
+        <div className="card mb-5" style={{ padding: '0.875rem 1.25rem' }}>
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+              You already have an active workout partner. Remove your current partner in Connections if you want to pair with someone new.
+            </span>
+            <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
+              Manage Current Partner
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Match Cards Grid or Empty State */}
-      {!hasSchedule ? (
+      {needsGym ? (
+        <EmptyState
+          icon={Users}
+          title="Select your Gym first"
+          description="Set your gym location in your profile so we can show all members training at your gym."
+          action={
+            <Button variant="primary" onClick={() => navigate('/profile')}>
+              Choose Gym Location
+            </Button>
+          }
+        />
+      ) : activeTab === 'recommended' && !hasSchedule ? (
         <EmptyState
           icon={Calendar}
           title="Setup your Weekly Schedule first"
-          description="Our algorithm calculates compatibility by comparing your training days, hours, and targeted muscle splits against other gym members."
+          description="Our recommendation algorithm calculates compatibility by comparing your training days, hours, and targeted muscle splits against other gym members."
           action={
             <div className="flex gap-3">
               <Button variant="primary" onClick={() => navigate('/schedule')}>
                 <Plus size={15} /> Configure Routine
               </Button>
-              <Button variant="outline" onClick={() => navigate('/profile')}>
-                Update Profile
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setActiveTab('all');
+                  navigate('/matches?tab=all');
+                }}
+              >
+                Discover All Gym Members ({allCandidates.length})
               </Button>
             </div>
           }
@@ -262,14 +315,22 @@ const Matches = () => {
       ) : filteredMatches.length === 0 ? (
         <EmptyState
           icon={Users}
-          title={searchQuery || goalFilter !== 'ALL' || expFilter !== 'ALL' ? 'No candidates match your filters' : 'No matching gym partners found'}
+          title={
+            hasFilters
+              ? 'No candidates match your filters'
+              : activeTab === 'all'
+              ? `No other members found at ${user?.gymId || 'your gym'} yet`
+              : 'No matching gym partners found'
+          }
           description={
-            searchQuery || goalFilter !== 'ALL' || expFilter !== 'ALL'
+            hasFilters
               ? 'Try clearing your search query or adjusting your filters to see more members.'
-              : `There are currently no members at ${user?.gymId || 'your gym'} with >60% schedule overlap. Try activating Looking Today to connect with anyone training today!`
+              : activeTab === 'all'
+              ? `No other registered users currently share the gym name "${user?.gymId}". Make sure you and your gym partners have the exact same gym name in Profile.`
+              : `There are currently no members at ${user?.gymId || 'your gym'} with ≥60% schedule overlap. Check Discover All Candidates to view everyone at your gym!`
           }
           action={
-            searchQuery || goalFilter !== 'ALL' || expFilter !== 'ALL' ? (
+            hasFilters ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -281,6 +342,17 @@ const Matches = () => {
               >
                 Clear Filters
               </Button>
+            ) : activeTab === 'recommended' && allCandidates.length > 0 ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setActiveTab('all');
+                  navigate('/matches?tab=all');
+                }}
+              >
+                Discover All Gym Members ({allCandidates.length})
+              </Button>
             ) : (
               <Button variant="primary" size="sm" onClick={() => navigate('/looking-today')}>
                 Check Today's Partner Pool
@@ -289,18 +361,33 @@ const Matches = () => {
           }
         />
       ) : (
-        <div className="matches-cards-grid">
-          {filteredMatches.map((matchData) => (
-            <MatchCard
-              key={matchData.candidate._id}
-              matchData={matchData}
-              relationshipStatus={getRelationshipStatus(matchData.candidate._id)}
-              onOpenDetails={() => setSelectedMatch(matchData)}
-              onSendRequest={sendRequest}
-              onReviewRequest={() => navigate('/requests')}
-            />
-          ))}
-        </div>
+        <>
+          {activeTab === 'all' && !hasSchedule && (
+            <div className="card mb-4" style={{ padding: '0.875rem 1.25rem' }}>
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+                  Add your weekly workout schedule to calculate accurate match percentages with members at {user?.gymId}.
+                </span>
+                <Button variant="outline" size="sm" onClick={() => navigate('/schedule')}>
+                  <Plus size={14} /> Add Schedule
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="matches-cards-grid">
+            {filteredMatches.map((matchData) => (
+              <MatchCard
+                key={matchData.candidate._id}
+                matchData={matchData}
+                relationshipStatus={getRelationshipStatus(matchData.candidate._id)}
+                currentUserHasPartner={connections.length > 0}
+                onOpenDetails={() => setSelectedMatch(matchData)}
+                onSendRequest={sendRequest}
+                onReviewRequest={() => navigate('/requests')}
+              />
+            ))}
+          </div>
+        </>
       )}
 
       {/* Detailed Match Breakdown Modal */}
@@ -386,7 +473,9 @@ const Matches = () => {
               <Button variant="secondary" onClick={() => setSelectedMatch(null)}>
                 Close
               </Button>
-              {getRelationshipStatus(selectedMatch.candidate._id) === 'none' && (
+              {getRelationshipStatus(selectedMatch.candidate._id) === 'none' &&
+                !selectedMatch.hasOtherConnection &&
+                connections.length === 0 && (
                 <Button
                   variant="primary"
                   onClick={() => {

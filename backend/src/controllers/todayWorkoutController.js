@@ -1,6 +1,7 @@
 import TodayWorkout from "../models/TodayWorkout.js";
 import User from "../models/User.js";
 import Connection from "../models/Connection.js";
+import { buildGymRegex } from "../utils/gymUtils.js";
 import {
     calculateTimeOverlap,
     calculateWorkoutSimilarity,
@@ -173,12 +174,17 @@ export const getTodayMatches = async (req, res, next) => {
       connectedUserIds.push(conn.user2.toString());
     });
 
-    // Escape regex characters in gymId just in case
-    const escapedGymId = currentUserToday.gymId.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-    
+    const gymRegex = buildGymRegex(currentUserToday.gymId);
+    if (!gymRegex) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a gym first.",
+      });
+    }
+
     // Find all same-gym users (case insensitive) for today (IST) excluding connected users
     const todayMatches = await TodayWorkout.find({
-      gymId: { $regex: new RegExp(`^${escapedGymId}$`, 'i') },
+      gymId: { $regex: gymRegex },
       localDateString: todayStr,
       isLookingToday: true,
       userId: { 

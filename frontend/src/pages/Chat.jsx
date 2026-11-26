@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import api from '../services/api';
@@ -7,19 +7,18 @@ import socketService from '../services/socket';
 import PageHeader from '../components/common/PageHeader';
 import UserAvatar from '../components/common/UserAvatar';
 import Button from '../components/Button';
+import Input from '../components/Input';
 import Loader from '../components/Loader';
 import EmptyState from '../components/common/EmptyState';
+import ConfirmDialog from '../components/common/ConfirmDialog';
 import {
   MessageSquare,
   Search,
   Send,
-  CornerDownLeft,
   ChevronLeft,
-  Clock,
   CheckCheck,
   Shield,
-  AlertCircle,
-  Dumbbell,
+  UserMinus,
 } from '../components/common/Icons';
 import './Chat.css';
 
@@ -42,58 +41,92 @@ const formatConversationDate = (dateString) => {
 const Chat = () => {
   const { user } = useAuth();
   const { addToast } = useToast();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialConvId = searchParams.get('c');
+
+  const currentUserId = user?.id || user?._id;
 
   const [connections, setConnections] = useState([]);
   const [activeConversation, setActiveConversation] = useState(null);
   const [activePartner, setActivePartner] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState('');
+  const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
   const [unreadNewMessageNotice, setUnreadNewMessageNotice] = useState(false);
   const [conversationLastMessages, setConversationLastMessages] = useState({});
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [showRemoveDialog, setShowRemoveDialog] = useState(false);
+  const [removingPartner, setRemovingPartner] = useState(false);
 
   const messagesEndRef = useRef(null);
   const chatMessagesContainerRef = useRef(null);
   const textareaRef = useRef(null);
+  const activeConversationRef = useRef(null);
+  const activePartnerRef = useRef(null);
+
+  useEffect(() => {
+    activeConversationRef.current = activeConversation;
+  }, [activeConversation]);
+
+  useEffect(() => {
+    activePartnerRef.current = activePartner;
+  }, [activePartner]);
+
+  const getPartnerFromConnection = useCallback(
+    (conn) => {
+      if (!conn) return null;
+      return conn.user1?._id === currentUserId ? conn.user2 : conn.user1;
+    },
+    [currentUserId]
+  );
 
   // Initialize Socket connection
   useEffect(() => {
-    socketService.connect();
+    const socket = socketService.connect();
+    setSocketConnected(Boolean(socket?.connected));
+
+    const handleConnect = () => setSocketConnected(true);
+    const handleDisconnect = () => setSocketConnected(false);
 
     const handleReceiveMessage = (message) => {
-      // Check if message belongs to active conversation
-      setMessages((prev) => {
-        // Prevent duplicate message entries
-        if (prev.some((m) => m._id === message._id)) {
-          return prev;
-        }
-        return [...prev, message];
-      });
+      const currentConvId = activeConversationRef.current?.id;
+      const incomingConvId =
+        typeof message.conversationId === 'object'
+          ? message.conversationId?._id
+          : message.conversationId;
 
-      // Update last message map
-      if (message.conversationId) {
+      if (currentConvId && incomingConvId === currentConvId) {
+        setMessages((prev) => {
+          if (prev.some((m) => m._id === message._id)) {
+            return prev;
+          }
+          return [...prev, message];
+        });
+
+        const container = chatMessagesContainerRef.current;
+        if (container) {
+          const isNearBottom =
+            container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+          if (!isNearBottom) {
+            setUnreadNewMessageNotice(true);
+          }
+        }
+      }
+
+      const partnerId = activePartnerRef.current?._id;
+      if (partnerId && incomingConvId === currentConvId) {
         setConversationLastMessages((prev) => ({
           ...prev,
-          [message.conversationId]: {
+          [partnerId]: {
             text: message.text,
             createdAt: message.createdAt || new Date().toISOString(),
           },
         }));
-      }
-
-      // Check if user is scrolled up
-      const container = chatMessagesContainerRef.current;
-      if (container) {
-        const isNearBottom =
-          container.scrollHeight - container.scrollTop - container.clientHeight < 120;
-        if (!isNearBottom) {
-          setUnreadNewMessageNotice(true);
-        }
       }
     };
 
@@ -101,33 +134,153 @@ const Chat = () => {
       addToast(err.message || 'Chat error occurred', 'error');
     };
 
+    socket?.on('connect', handleConnect);
+    socket?.on('disconnect', handleDisconnect);
     socketService.onReceiveMessage(handleReceiveMessage);
     socketService.onChatError(handleChatError);
 
     return () => {
+      socket?.off('connect', handleConnect);
+      socket?.off('disconnect', handleDisconnect);
       socketService.offReceiveMessage(handleReceiveMessage);
       socketService.offChatError(handleChatError);
       socketService.disconnect();
     };
   }, [addToast]);
 
-  // Load Connections
+  // Select partner to chat with
+  const handleSelectPartner = useCallback(
+    async (partner) => {
+      if (!partner?._id) return;
+      setActivePartner(partner);
+      setLoadingMessages(true);
+      setMessages([]);
+      try {
+        const res = await api.post('/api/conversations', { otherUserId: partner._id });
+        if (res.data.success) {
+          const conv = res.data.conversation;
+          setActiveConversation({
+            id: conv._id,
+            partnerId: partner._id,
+          });
+          setSearchParams({ c: conv._id }, { replace: true });
+
+          socketService.joinConversation(conv._id);
+
+          const msgRes = await api.get(`/api/messages/${conv._id}`);
+          if (msgRes.data.success) {
+            const fetchedMsgs = msgRes.data.messages || [];
+            setMessages(fetchedMsgs);
+
+            if (fetchedMsgs.length > 0) {
+              const last = fetchedMsgs[fetchedMsgs.length - 1];
+              setConversationLastMessages((prev) => ({
+                ...prev,
+                [partner._id]: {
+                  text: last.text,
+                  createdAt: last.createdAt,
+                },
+              }));
+            }
+          }
+        }
+      } catch (error) {
+        addToast(error.message || 'Failed to open conversation', 'error');
+      } finally {
+        setLoadingMessages(false);
+      }
+    },
+    [addToast, setSearchParams]
+  );
+
+  // Open conversation directly by ID (e.g. /chat?c=...)
+  const handleOpenConversationById = useCallback(
+    async (convId, connsList) => {
+      setLoadingMessages(true);
+      try {
+        const convRes = await api.get(`/api/conversations/${convId}`);
+        let resolvedPartner = null;
+
+        if (convRes.data.success && convRes.data.conversation) {
+          const participants = convRes.data.conversation.participants || [];
+          resolvedPartner = participants.find(
+            (p) => (p._id || p).toString() !== currentUserId?.toString()
+          );
+        }
+
+        if (!resolvedPartner && connsList?.length > 0) {
+          resolvedPartner = getPartnerFromConnection(connsList[0]);
+        }
+
+        if (resolvedPartner && typeof resolvedPartner === 'object') {
+          setActivePartner(resolvedPartner);
+        }
+
+        setActiveConversation({
+          id: convId,
+          partnerId: resolvedPartner?._id,
+        });
+
+        socketService.joinConversation(convId);
+
+        const res = await api.get(`/api/messages/${convId}`);
+        if (res.data.success) {
+          const msgs = res.data.messages || [];
+          setMessages(msgs);
+
+          if (msgs.length > 0 && resolvedPartner?._id) {
+            const lastMsg = msgs[msgs.length - 1];
+            setConversationLastMessages((prev) => ({
+              ...prev,
+              [resolvedPartner._id]: {
+                text: lastMsg.text,
+                createdAt: lastMsg.createdAt,
+              },
+            }));
+          }
+        }
+      } catch (err) {
+        // Fallback: if ?c= is stale, select the current connected partner if available
+        if (connsList?.length > 0) {
+          const fallbackPartner = getPartnerFromConnection(connsList[0]);
+          if (fallbackPartner) {
+            await handleSelectPartner(fallbackPartner);
+            return;
+          }
+        }
+        addToast(err.message || 'Could not load conversation', 'error');
+      } finally {
+        setLoadingMessages(false);
+      }
+    },
+    [addToast, currentUserId, getPartnerFromConnection, handleSelectPartner]
+  );
+
+  // Load Connections once user is ready
   useEffect(() => {
+    if (!currentUserId) return;
+
     const fetchConnections = async () => {
+      setLoading(true);
       try {
         const res = await api.get('/api/partner-requests/connections');
         if (res.data.success) {
           const list = res.data.connections || [];
           setConnections(list);
 
-          // If initial conversation ID in URL, find corresponding partner
+          if (list.length === 0) {
+            setActiveConversation(null);
+            setActivePartner(null);
+            setMessages([]);
+            return;
+          }
+
           if (initialConvId) {
-            handleOpenConversationById(initialConvId, list);
-          } else if (list.length > 0 && window.innerWidth > 768) {
-            // Auto select first partner on desktop
-            const firstPartner = list[0].user1?._id === user?.id ? list[0].user2 : list[0].user1;
+            await handleOpenConversationById(initialConvId, list);
+          } else {
+            const firstPartner = getPartnerFromConnection(list[0]);
             if (firstPartner) {
-              handleSelectPartner(firstPartner);
+              await handleSelectPartner(firstPartner);
             }
           }
         }
@@ -139,82 +292,7 @@ const Chat = () => {
     };
 
     fetchConnections();
-  }, [user?.id]);
-
-  // Handle open conversation when ID given
-  const handleOpenConversationById = async (convId, connsList) => {
-    setLoadingMessages(true);
-    try {
-      socketService.joinConversation(convId);
-      const res = await api.get(`/api/messages/${convId}`);
-      if (res.data.success) {
-        setMessages(res.data.messages || []);
-
-        // Find partner for this conversation if available
-        setActiveConversation({ id: convId });
-
-        // Update last message preview
-        const msgs = res.data.messages || [];
-        if (msgs.length > 0) {
-          const lastMsg = msgs[msgs.length - 1];
-          setConversationLastMessages((prev) => ({
-            ...prev,
-            [convId]: {
-              text: lastMsg.text,
-              createdAt: lastMsg.createdAt,
-            },
-          }));
-        }
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoadingMessages(false);
-    }
-  };
-
-  // Select partner to chat with
-  const handleSelectPartner = async (partner) => {
-    setActivePartner(partner);
-    setLoadingMessages(true);
-    setMessages([]);
-    try {
-      const res = await api.post('/api/conversations', { otherUserId: partner._id });
-      if (res.data.success) {
-        const conv = res.data.conversation;
-        setActiveConversation({
-          id: conv._id,
-          partnerId: partner._id,
-        });
-        setSearchParams({ c: conv._id });
-
-        // Join room
-        socketService.joinConversation(conv._id);
-
-        // Fetch message history
-        const msgRes = await api.get(`/api/messages/${conv._id}`);
-        if (msgRes.data.success) {
-          const fetchedMsgs = msgRes.data.messages || [];
-          setMessages(fetchedMsgs);
-
-          if (fetchedMsgs.length > 0) {
-            const last = fetchedMsgs[fetchedMsgs.length - 1];
-            setConversationLastMessages((prev) => ({
-              ...prev,
-              [conv._id]: {
-                text: last.text,
-                createdAt: last.createdAt,
-              },
-            }));
-          }
-        }
-      }
-    } catch (error) {
-      addToast(error.message || 'Failed to open conversation', 'error');
-    } finally {
-      setLoadingMessages(false);
-    }
-  };
+  }, [currentUserId]);
 
   // Scroll to bottom logic
   const scrollToBottom = useCallback((behavior = 'smooth') => {
@@ -222,7 +300,6 @@ const Chat = () => {
     setUnreadNewMessageNotice(false);
   }, []);
 
-  // Monitor user scroll position to avoid forceful auto-scrollback
   const handleScroll = () => {
     const container = chatMessagesContainerRef.current;
     if (!container) return;
@@ -234,40 +311,85 @@ const Chat = () => {
     }
   };
 
-  // Auto-scroll on new message unless scrolled up
   useEffect(() => {
     if (!isUserScrolledUp) {
       scrollToBottom('smooth');
     }
   }, [messages, isUserScrolledUp, scrollToBottom]);
 
-  // Send message
-  const handleSendMessage = (e) => {
+  // Send message reliably via REST (persists + broadcasts via Socket.IO)
+  const handleSendMessage = async (e) => {
     if (e) e.preventDefault();
-    if (!newMessage.trim() || !activeConversation) return;
+    const trimmed = newMessage.trim();
+    if (!trimmed || !activeConversation?.id || sending) return;
 
-    const partnerId =
-      activePartner?._id ||
-      activeConversation.partnerId ||
-      connections
-        .map((c) => (c.user1?._id === user?.id ? c.user2?._id : c.user1?._id))
-        .find(Boolean);
-
-    socketService.sendMessage(
-      activeConversation.id,
-      user.id,
-      partnerId,
-      newMessage.trim()
-    );
-
+    setSending(true);
     setNewMessage('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-    scrollToBottom('smooth');
+
+    try {
+      const res = await api.post('/api/messages', {
+        conversationId: activeConversation.id,
+        text: trimmed,
+      });
+
+      if (res.data.success && res.data.data) {
+        const savedMsg = res.data.data;
+        setMessages((prev) => {
+          if (prev.some((m) => m._id === savedMsg._id)) {
+            return prev;
+          }
+          return [...prev, savedMsg];
+        });
+
+        const partnerId = activePartner?._id || activeConversation.partnerId;
+        if (partnerId) {
+          setConversationLastMessages((prev) => ({
+            ...prev,
+            [partnerId]: {
+              text: savedMsg.text,
+              createdAt: savedMsg.createdAt || new Date().toISOString(),
+            },
+          }));
+        }
+        scrollToBottom('smooth');
+      }
+    } catch (error) {
+      setNewMessage(trimmed);
+      addToast(error.message || 'Failed to send message', 'error');
+    } finally {
+      setSending(false);
+    }
   };
 
-  // Keyboard shortcut: Enter to send, Shift + Enter for new line
+  const handleRemoveActivePartner = async () => {
+    const conn = connections.find((c) => {
+      const p = getPartnerFromConnection(c);
+      return p?._id === activePartner?._id;
+    }) || connections[0];
+
+    if (!conn) return;
+    setRemovingPartner(true);
+    try {
+      const res = await api.delete(`/api/partner-requests/connections/${conn._id}`);
+      if (res.data.success) {
+        addToast(`Removed ${activePartner?.username || 'partner'} as your partner.`, 'info');
+        setShowRemoveDialog(false);
+        setConnections([]);
+        setActiveConversation(null);
+        setActivePartner(null);
+        setMessages([]);
+        setSearchParams({}, { replace: true });
+      }
+    } catch (error) {
+      addToast(error.message || 'Failed to remove partner', 'error');
+    } finally {
+      setRemovingPartner(false);
+    }
+  };
+
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -275,18 +397,12 @@ const Chat = () => {
     }
   };
 
-  // Auto-grow textarea
   const handleTextareaChange = (e) => {
     setNewMessage(e.target.value);
     e.target.style.height = 'auto';
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
 
-  const getPartnerFromConnection = (conn) => {
-    return conn.user1?._id === user?.id ? conn.user2 : conn.user1;
-  };
-
-  // Filter connections by search
   const filteredConnections = connections.filter((conn) => {
     const partner = getPartnerFromConnection(conn);
     return (partner?.username || '').toLowerCase().includes(searchQuery.toLowerCase());
@@ -300,10 +416,10 @@ const Chat = () => {
     <div className="chat-page-view animate-fade-in">
       <PageHeader
         title="Messages"
-        description="Encrypted real-time communication with your connected workout partners."
+        description="Real-time communication with your connected workout partner."
         badge={
-          <span className="badge badge-success">
-            <span className="badge-dot" /> Connected to Server
+          <span className={`badge ${socketConnected ? 'badge-success' : 'badge-neutral'}`}>
+            <span className="badge-dot" /> {socketConnected ? 'Live Connected' : 'Direct Sync'}
           </span>
         }
       />
@@ -312,9 +428,9 @@ const Chat = () => {
         <EmptyState
           icon={MessageSquare}
           title="No conversations yet"
-          description="You can chat with members once a mutual partner request has been accepted."
+          description="You can chat once a partner request has been accepted. Connect with a partner from your gym to start messaging."
           action={
-            <Button variant="primary" onClick={() => (window.location.href = '/matches')}>
+            <Button variant="primary" onClick={() => navigate('/matches')}>
               Find Workout Partners
             </Button>
           }
@@ -352,7 +468,7 @@ const Chat = () => {
                   const partner = getPartnerFromConnection(conn);
                   if (!partner) return null;
                   const isActive = activePartner?._id === partner._id;
-                  const lastMessageInfo = conversationLastMessages[conn._id] || {};
+                  const lastMessageInfo = conversationLastMessages[partner._id] || {};
 
                   return (
                     <div
@@ -414,6 +530,14 @@ const Chat = () => {
                     <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
                       <Shield size={12} /> Safe Chat
                     </span>
+                    <Button
+                      variant="outline-danger"
+                      size="sm"
+                      onClick={() => setShowRemoveDialog(true)}
+                      title="Remove current partner"
+                    >
+                      <UserMinus size={14} /> Remove Partner
+                    </Button>
                   </div>
                 </div>
 
@@ -442,7 +566,7 @@ const Chat = () => {
                       {messages.map((msg, index) => {
                         const senderIdStr =
                           typeof msg.senderId === 'object' ? msg.senderId?._id : msg.senderId;
-                        const isMe = senderIdStr === user?.id;
+                        const isMe = senderIdStr === currentUserId;
 
                         return (
                           <div
@@ -470,7 +594,6 @@ const Chat = () => {
                     </div>
                   )}
 
-                  {/* Floating Scroll-to-bottom / New message pill */}
                   {unreadNewMessageNotice && (
                     <button
                       className="chat-new-message-floating-pill"
@@ -498,7 +621,7 @@ const Chat = () => {
                       variant="primary"
                       size="sm"
                       className="composer-send-btn"
-                      disabled={!newMessage.trim()}
+                      disabled={!newMessage.trim() || sending}
                       title="Send message"
                     >
                       <Send size={15} />
@@ -515,13 +638,24 @@ const Chat = () => {
                   Select a partner to chat
                 </h3>
                 <p style={{ fontSize: '0.84375rem', color: 'var(--text-muted)', maxWidth: '300px' }}>
-                  Choose an active partner from the left sidebar to coordinate gym sessions in real time.
+                  Choose your active partner from the left sidebar to coordinate gym sessions in real time.
                 </p>
               </div>
             )}
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={showRemoveDialog}
+        onClose={() => setShowRemoveDialog(false)}
+        onConfirm={handleRemoveActivePartner}
+        title={`Remove ${activePartner?.username || 'partner'}?`}
+        message="You can only have one gym partner at a time. Removing this partner will end your connection and allow both of you to match with someone else."
+        confirmText="Remove Partner"
+        variant="danger"
+        loading={removingPartner}
+      />
     </div>
   );
 };

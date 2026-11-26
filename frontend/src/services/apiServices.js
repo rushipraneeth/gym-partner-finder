@@ -38,6 +38,7 @@ export const partnerRequestService = {
   acceptRequest: (id) => api.patch(`/api/partner-requests/${id}/accept`),
   rejectRequest: (id) => api.patch(`/api/partner-requests/${id}/reject`),
   getConnections: () => api.get('/api/partner-requests/connections'),
+  removePartner: (connectionId) => api.delete(`/api/partner-requests/connections/${connectionId}`),
 };
 
 // 6. TODAY WORKOUT SERVICES

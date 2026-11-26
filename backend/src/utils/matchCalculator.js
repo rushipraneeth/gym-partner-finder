@@ -81,7 +81,18 @@ export const calculateWorkoutSimilarity = (workouts1, workouts2) => {
     };
 };
 
-export const calculateMatchScore = (user1Schedules, user2Schedules) => {
+export const calculateMatchScore = (user1Schedules = [], user2Schedules = []) => {
+    if (!Array.isArray(user1Schedules) || !Array.isArray(user2Schedules) || user1Schedules.length === 0 || user2Schedules.length === 0) {
+        return {
+            matchScore: 0,
+            timeScore: 0,
+            dayScore: 0,
+            workoutScore: 0,
+            overlapMinutes: 0,
+            commonDays: [],
+            commonWorkoutGroups: [],
+        };
+    }
 
     const user2ScheduleMap = new Map();
 
@@ -127,7 +138,15 @@ export const calculateMatchScore = (user1Schedules, user2Schedules) => {
 
     }
     if (commonDaysCount === 0) {
-    return 0;
+        return {
+            matchScore: 0,
+            timeScore: 0,
+            dayScore: 0,
+            workoutScore: 0,
+            overlapMinutes: 0,
+            commonDays: [],
+            commonWorkoutGroups: [],
+        };
     }
     const user1Days = user1Schedules.map(
         schedule => schedule.day

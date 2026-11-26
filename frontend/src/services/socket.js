@@ -5,18 +5,25 @@ const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 class SocketService {
   constructor() {
     this.socket = null;
+    this.currentRoomId = null;
   }
 
   connect() {
     if (!this.socket) {
       this.socket = io(SOCKET_URL, {
-        transports: ['websocket'],
+        transports: ['websocket', 'polling'],
       });
-      console.log('Socket initialized');
+      this.socket.on('connect', () => {
+        if (this.currentRoomId) {
+          this.socket.emit('joinConversation', this.currentRoomId);
+        }
+      });
     }
+    return this.socket;
   }
 
   disconnect() {
+    this.currentRoomId = null;
     if (this.socket) {
       this.socket.disconnect();
       this.socket = null;
@@ -24,18 +31,20 @@ class SocketService {
   }
 
   joinConversation(conversationId) {
-    if (this.socket) {
+    if (!conversationId) return;
+    this.currentRoomId = conversationId;
+    if (this.socket && this.socket.connected) {
       this.socket.emit('joinConversation', conversationId);
     }
   }
 
   sendMessage(conversationId, senderId, receiverId, text) {
-    if (this.socket) {
+    if (this.socket && this.socket.connected) {
       this.socket.emit('sendMessage', {
         conversationId,
         senderId,
         receiverId,
-        text
+        text,
       });
     }
   }

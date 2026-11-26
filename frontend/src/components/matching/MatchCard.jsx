@@ -6,11 +6,19 @@ import { Clock, Calendar, Dumbbell, Award } from '../common/Icons';
 const MatchCard = ({
   matchData,
   relationshipStatus,
+  currentUserHasPartner,
   onOpenDetails,
   onSendRequest,
   onReviewRequest,
 }) => {
-  const { candidate, matchPercentage, scoreBreakdown, matchReasons, schedule } = matchData;
+  const {
+    candidate,
+    matchPercentage,
+    scoreBreakdown,
+    matchReasons,
+    schedule,
+    hasOtherConnection,
+  } = matchData;
 
   // Extract common days from reasons or schedule
   const scheduledDays = schedule?.map((s) => s.day) || [];
@@ -41,6 +49,20 @@ const MatchCard = ({
           </Button>
         );
       default:
+        if (currentUserHasPartner) {
+          return (
+            <Button variant="outline" size="sm" disabled className="flex-1" title="Remove your current partner in Connections before connecting with someone new">
+              You Have a Partner
+            </Button>
+          );
+        }
+        if (hasOtherConnection) {
+          return (
+            <Button variant="outline" size="sm" disabled className="flex-1" title="This member already has a connected gym partner">
+              Already Partnered
+            </Button>
+          );
+        }
         return (
           <Button
             variant="primary"
@@ -56,6 +78,7 @@ const MatchCard = ({
 
   const scoreNum = parseFloat(matchPercentage) || 0;
   const isHighMatch = scoreNum >= 80;
+  const isRecommendedMatch = scoreNum >= 60;
 
   return (
     <div className="card match-card flex flex-col justify-between">
@@ -87,7 +110,9 @@ const MatchCard = ({
           </div>
 
           <div
-            className={`badge ${isHighMatch ? 'badge-success' : 'badge-primary'}`}
+            className={`badge ${
+              isHighMatch ? 'badge-success' : isRecommendedMatch ? 'badge-primary' : 'badge-neutral'
+            }`}
             style={{ fontSize: '0.8125rem', fontWeight: 700, padding: '0.25rem 0.625rem' }}
           >
             {isHighMatch && <Award size={12} />}

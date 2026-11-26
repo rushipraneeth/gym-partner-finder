@@ -98,8 +98,9 @@ export const sendPartnerRequest = async (req, res, next) => {
       });
     }
 
-    // Prevent duplicate requests
+    // Prevent duplicate pending requests
     const existingRequest = await PartnerRequest.findOne({
+      status: "pending",
       $or: [
         {
           senderId,
@@ -115,7 +116,7 @@ export const sendPartnerRequest = async (req, res, next) => {
     if (existingRequest) {
       return res.status(400).json({
         success: false,
-        message: "A partner request already exists between these users.",
+        message: "A pending partner request already exists between these users.",
       });
     }
 
@@ -195,24 +196,33 @@ export const acceptPartnerRequest = async (req, res, next) => {
       });
     }
 
-    // Prevent duplicate connections
-    const existingConnection = await Connection.findOne({
+    // Enforce one partner at a time for both users
+    const receiverConnection = await Connection.findOne({
       $or: [
-        {
-          user1: partnerRequest.senderId,
-          user2: partnerRequest.receiverId,
-        },
-        {
-          user1: partnerRequest.receiverId,
-          user2: partnerRequest.senderId,
-        },
+        { user1: partnerRequest.receiverId },
+        { user2: partnerRequest.receiverId },
       ],
     });
 
-    if (existingConnection) {
-      return res.status(400).json({
+    if (receiverConnection) {
+      return res.status(409).json({
         success: false,
-        message: "Users are already connected.",
+        message:
+          "You already have an active gym partner. Remove your current partner before accepting another request.",
+      });
+    }
+
+    const senderConnection = await Connection.findOne({
+      $or: [
+        { user1: partnerRequest.senderId },
+        { user2: partnerRequest.senderId },
+      ],
+    });
+
+    if (senderConnection) {
+      return res.status(409).json({
+        success: false,
+        message: "This user already has an active gym partner.",
       });
     }
 
@@ -289,6 +299,49 @@ export const getConnectedPartners = async (req, res, next) => {
     res.status(200).json({
       success: true,
       connections,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const removePartner = async (req, res, next) => {
+  try {
+    const connection = await Connection.findById(req.params.id);
+
+    if (!connection) {
+      return res.status(404).json({
+        success: false,
+        message: "Partner connection not found.",
+      });
+    }
+
+    const currentUserIdStr = req.userId.toString();
+    const isParticipant =
+      connection.user1.toString() === currentUserIdStr ||
+      connection.user2.toString() === currentUserIdStr;
+
+    if (!isParticipant) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to remove this partner.",
+      });
+    }
+
+    await Connection.findByIdAndDelete(connection._id);
+
+    // Clean up prior partner requests between these two users so they can reconnect later if desired
+    await PartnerRequest.deleteMany({
+      $or: [
+        { senderId: connection.user1, receiverId: connection.user2 },
+        { senderId: connection.user2, receiverId: connection.user1 },
+      ],
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Partner removed successfully.",
+      connectionId: connection._id,
     });
   } catch (error) {
     next(error);
